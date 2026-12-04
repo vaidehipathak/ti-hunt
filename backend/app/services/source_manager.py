@@ -5,11 +5,10 @@ from app.watchdog.cusum import CUSUMWatchdog
 from app.config import settings
 
 bandit = EXP3(gamma=0.1)
-watchdog = CUSUMWatchdog(k=0.15, h=0.45)
+watchdog = CUSUMWatchdog(k=0.2, h=2.0)
 
-FP_EMA_ALPHA = 0.25
+BASELINE_FP_RATE = 0.1
 RECOVERY_STREAK_REQUIRED = 3
-_fp_ema: dict[str, float] = {}
 _recovery_streaks: dict[str, int] = {}
 
 
@@ -55,14 +54,11 @@ def apply_feedback(db: Session, source: Source, reward: float):
     db.refresh(source)
     threshold = get_dynamic_threshold(n_sources)
 
-    # Track per-source EMA false-positive rate (independent of number of sources K)
+    # Raw FP indicator (1 = FP, 0 = TP) against fixed baseline p0 = 0.1
     fp = max(0.0, min(1.0, 1.0 - float(reward)))
-    prev_fp = _fp_ema.get(source.name, 0.0)
-    fp_rate = FP_EMA_ALPHA * fp + (1.0 - FP_EMA_ALPHA) * prev_fp
-    _fp_ema[source.name] = fp_rate
 
     if source.name not in watchdog.baseline:
-        watchdog.set_baseline(source.name, 0.0)
+        watchdog.set_baseline(source.name, BASELINE_FP_RATE)
 
     if source.is_throttled:
         # Sticky throttle with recovery: 3 consecutive TPs while trust >= threshold
@@ -72,14 +68,15 @@ def apply_feedback(db: Session, source: Source, reward: float):
             if streak >= RECOVERY_STREAK_REQUIRED:
                 source.is_throttled = False
                 _recovery_streaks[source.name] = 0
-                _fp_ema[source.name] = 0.0
-                watchdog.set_baseline(source.name, 0.0)
+                watchdog.set_baseline(source.name, BASELINE_FP_RATE)
                 db.commit()
         else:
             _recovery_streaks[source.name] = 0
     else:
-        is_anomalous = watchdog.update(source.name, fp_rate)
+        is_anomalous = watchdog.update(source.name, fp)
         if is_anomalous:
+            # Keep baseline pinned at p0 = 0.1 (cusum.py sets it to value on alarm)
+            watchdog.set_baseline(source.name, BASELINE_FP_RATE)
             source.is_throttled = True
             _recovery_streaks[source.name] = 0
             db.commit()
