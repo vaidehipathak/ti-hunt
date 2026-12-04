@@ -7,11 +7,20 @@ from app.config import settings
 bandit = EXP3(gamma=0.1)
 watchdog = CUSUMWatchdog(k=0.05, h=0.3)
 
+RECOVERY_STREAK_REQUIRED = 3
+_recovery_streaks: dict[str, int] = {}
+
+
+def get_dynamic_threshold(n_sources: int) -> float:
+    if n_sources <= 1:
+        return settings.siem_trust_threshold
+    return min(1.0, settings.siem_trust_threshold * 2 / n_sources)
+
 
 def get_or_create_source(db: Session, name: str) -> Source:
     source = db.query(Source).filter(Source.name == name).first()
     if not source:
-        source = Source(name=name, weight=1.0, trust_score=0.5)
+        source = Source(name=name, weight=1.0, trust_score=0.5, is_throttled=False)
         db.add(source)
         db.commit()
         db.refresh(source)
@@ -23,26 +32,41 @@ def recompute_trust_score(db: Session, source: Source):
     total_weight = sum(s.weight for s in all_sources)
     prob = bandit.get_probability(source.weight, total_weight, len(all_sources))
     source.trust_score = prob
-    source.is_throttled = prob < (settings.siem_trust_threshold * 2 / len(all_sources))
     db.commit()
 
 
 def apply_feedback(db: Session, source: Source, reward: float):
     all_sources = db.query(Source).all()
+    n_sources = len(all_sources)
     total_weight = sum(s.weight for s in all_sources)
-    prob = bandit.get_probability(source.weight, total_weight, len(all_sources))
+    prob = bandit.get_probability(source.weight, total_weight, n_sources)
 
     source.weight = bandit.update_weight(
-        source.weight, prob, reward, len(all_sources)
+        source.weight, prob, reward, n_sources
     )
     db.commit()
 
-    # recompute every source: one source's weight change shifts all probabilities
+    # Recompute trust scores only (do NOT overwrite sticky CUSUM throttle flags)
     for s in db.query(Source).all():
         recompute_trust_score(db, s)
 
-    # feed the new trust score into the watchdog for anomaly detection
+    db.refresh(source)
+    threshold = get_dynamic_threshold(n_sources)
+
+    # Feed the new trust score into the CUSUM watchdog
     is_anomalous = watchdog.update(source.name, source.trust_score)
     if is_anomalous:
         source.is_throttled = True
+        _recovery_streaks[source.name] = 0
         db.commit()
+    elif source.is_throttled:
+        # Sticky throttle with recovery: 3 consecutive TPs while trust >= threshold
+        if reward >= 1.0 and source.trust_score >= threshold:
+            streak = _recovery_streaks.get(source.name, 0) + 1
+            _recovery_streaks[source.name] = streak
+            if streak >= RECOVERY_STREAK_REQUIRED:
+                source.is_throttled = False
+                _recovery_streaks[source.name] = 0
+                db.commit()
+        else:
+            _recovery_streaks[source.name] = 0

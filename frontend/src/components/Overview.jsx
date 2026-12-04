@@ -22,10 +22,14 @@ export default function Overview({
   const thresholdPct = getThresholdPct(sources.length)
   const sourceNames = useMemo(() => sources.map((s) => s.name), [sources])
 
-  const avgTrust = useMemo(() => {
+  const healthySources = useMemo(() => sources.filter((s) => !s.is_throttled), [sources])
+  const throttledSources = useMemo(() => sources.filter((s) => s.is_throttled), [sources])
+
+  const activeTrust = useMemo(() => {
     if (!sources.length) return null
-    return +((sources.reduce((sum, s) => sum + Number(s.trust_score || 0), 0) / sources.length) * 100).toFixed(1)
-  }, [sources])
+    const pool = healthySources.length > 0 ? healthySources : sources
+    return +((pool.reduce((sum, s) => sum + Number(s.trust_score || 0), 0) / pool.length) * 100).toFixed(1)
+  }, [sources, healthySources])
 
   const forwardedCount = useMemo(() => alerts.filter((a) => a.forwarded_to_siem).length, [alerts])
   const heldCount = alerts.length - forwardedCount
@@ -36,9 +40,6 @@ export default function Overview({
   const fpCount = useMemo(() => alerts.filter((a) => a.verdict === 'false_positive').length, [alerts])
   const reviewedCount = tpCount + fpCount
 
-  const throttledSources = useMemo(() => sources.filter((s) => s.is_throttled), [sources])
-  const healthySources = useMemo(() => sources.filter((s) => !s.is_throttled), [sources])
-
   const topSources = useMemo(
     () => [...sources].sort((a, b) => b.trust_score - a.trust_score).slice(0, 4),
     [sources]
@@ -47,9 +48,9 @@ export default function Overview({
   const recentAlerts = useMemo(() => alerts.slice(0, 6), [alerts])
 
   const trustStatus =
-    avgTrust === null
+    activeTrust === null
       ? 'N/A'
-      : thresholdPct !== null && avgTrust >= thresholdPct
+      : healthySources.length > 0 && thresholdPct !== null && activeTrust >= thresholdPct
         ? 'HEALTHY'
         : 'LOW TRUST'
 
@@ -74,10 +75,10 @@ export default function Overview({
     <div className="space-y-3">
       {/* A. TOP KPI ROW — 6 Compact Panels */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        {/* 1. Overall Feed Trust */}
+        {/* 1. Active Feed Trust */}
         <div className="bg-[var(--bg-panel)] border border-[var(--border-subtle)] rounded-[3px] p-3.5 flex flex-col justify-between min-h-[112px]">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-medium text-[var(--text-secondary)]">Overall Feed Trust</span>
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">Active Feed Trust</span>
             <span
               className={`font-mono text-[10px] ${
                 trustStatus === 'HEALTHY'
@@ -92,9 +93,9 @@ export default function Overview({
           </div>
           <div className="mt-2 flex items-baseline gap-1 font-light tabular-nums">
             <span className="text-3xl text-[var(--text-primary)] tracking-tight">
-              {avgTrust !== null ? avgTrust : 'N/A'}
+              {activeTrust !== null ? activeTrust : 'N/A'}
             </span>
-            {avgTrust !== null && <span className="text-base text-[var(--text-secondary)]">/100</span>}
+            {activeTrust !== null && <span className="text-base text-[var(--text-secondary)]">/100</span>}
           </div>
           <div className="mt-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
             Threshold: {thresholdPct !== null ? `${thresholdPct}%` : 'N/A'}

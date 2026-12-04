@@ -9,10 +9,20 @@ export function getThresholdPct(sourceCount) {
   return Math.min(100, +((SIEM_BASE_THRESHOLD * 2 / sourceCount) * 100).toFixed(1))
 }
 
+function parseUtcDate(isoString) {
+  if (!isoString) return null
+
+  const s = String(isoString).trim()
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)
+
+  const date = new Date(hasTz ? s : `${s}Z`)
+
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
 export function formatRelativeTime(isoString) {
-  if (!isoString) return 'N/A'
-  const date = new Date(isoString)
-  if (Number.isNaN(date.getTime())) return 'N/A'
+  const date = parseUtcDate(isoString)
+  if (!date) return 'N/A'
   const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000))
   if (diffSec < 60) return `${diffSec}s ago`
   const diffMin = Math.floor(diffSec / 60)
@@ -23,9 +33,8 @@ export function formatRelativeTime(isoString) {
 }
 
 export function formatTimestamp(isoString) {
-  if (!isoString) return 'N/A'
-  const date = new Date(isoString)
-  if (Number.isNaN(date.getTime())) return 'N/A'
+  const date = parseUtcDate(isoString)
+  if (!date) return 'N/A'
   return date.toLocaleString(undefined, {
     month: 'short',
     day: '2-digit',
