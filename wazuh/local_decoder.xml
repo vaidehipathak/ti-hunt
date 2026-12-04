@@ -1,0 +1,9 @@
+<!-- Copy into /var/ossec/etc/decoders/local_decoder.xml on your Wazuh Manager -->
+<decoder name="ti-hunt">
+  <program_name>ti-hunt</program_name>
+</decoder>
+
+<decoder name="ti-hunt-json">
+  <parent>ti-hunt</parent>
+  <plugin_decoder>JSON_Decoder</plugin_decoder>
+</decoder>

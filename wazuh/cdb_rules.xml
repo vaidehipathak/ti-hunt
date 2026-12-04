@@ -1,0 +1,9 @@
+<!-- Optional: Add inside <ruleset> in ossec.conf: <list>etc/lists/tihunt-iocs</list> -->
+<!-- Then append this rule into /var/ossec/etc/rules/local_rules.xml -->
+<group name="ti_hunt,cdb_correlation,">
+  <rule id="100503" level="12">
+    <if_group>firewall|web|sysmon_event3</if_group>
+    <list field="dstip" lookup="address_match_key">etc/lists/tihunt-iocs</list>
+    <description>Endpoint contacted TI-Hunt verified malicious IP: $(dstip)</description>
+  </rule>
+</group>
