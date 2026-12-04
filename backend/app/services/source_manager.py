@@ -5,9 +5,11 @@ from app.watchdog.cusum import CUSUMWatchdog
 from app.config import settings
 
 bandit = EXP3(gamma=0.1)
-watchdog = CUSUMWatchdog(k=0.05, h=0.3)
+watchdog = CUSUMWatchdog(k=0.15, h=0.45)
 
+FP_EMA_ALPHA = 0.25
 RECOVERY_STREAK_REQUIRED = 3
+_fp_ema: dict[str, float] = {}
 _recovery_streaks: dict[str, int] = {}
 
 
@@ -53,13 +55,16 @@ def apply_feedback(db: Session, source: Source, reward: float):
     db.refresh(source)
     threshold = get_dynamic_threshold(n_sources)
 
-    # Feed the new trust score into the CUSUM watchdog
-    is_anomalous = watchdog.update(source.name, source.trust_score)
-    if is_anomalous:
-        source.is_throttled = True
-        _recovery_streaks[source.name] = 0
-        db.commit()
-    elif source.is_throttled:
+    # Track per-source EMA false-positive rate (independent of number of sources K)
+    fp = max(0.0, min(1.0, 1.0 - float(reward)))
+    prev_fp = _fp_ema.get(source.name, 0.0)
+    fp_rate = FP_EMA_ALPHA * fp + (1.0 - FP_EMA_ALPHA) * prev_fp
+    _fp_ema[source.name] = fp_rate
+
+    if source.name not in watchdog.baseline:
+        watchdog.set_baseline(source.name, 0.0)
+
+    if source.is_throttled:
         # Sticky throttle with recovery: 3 consecutive TPs while trust >= threshold
         if reward >= 1.0 and source.trust_score >= threshold:
             streak = _recovery_streaks.get(source.name, 0) + 1
@@ -67,6 +72,14 @@ def apply_feedback(db: Session, source: Source, reward: float):
             if streak >= RECOVERY_STREAK_REQUIRED:
                 source.is_throttled = False
                 _recovery_streaks[source.name] = 0
+                _fp_ema[source.name] = 0.0
+                watchdog.set_baseline(source.name, 0.0)
                 db.commit()
         else:
             _recovery_streaks[source.name] = 0
+    else:
+        is_anomalous = watchdog.update(source.name, fp_rate)
+        if is_anomalous:
+            source.is_throttled = True
+            _recovery_streaks[source.name] = 0
+            db.commit()
