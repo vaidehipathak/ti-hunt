@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 load_dotenv()
 KEY = os.getenv("URLHAUS_AUTH_KEY")
 TF_API = "https://threatfox-api.abuse.ch/api/v1/"
-ALERTS = "http://localhost:8000/api/v1/alerts"
+ALERTS = "http://localhost:8001/api/v1/alerts"
 
 TYPE_MAP = {"ip:port": "ip", "domain": "domain", "url": "url"}
 
